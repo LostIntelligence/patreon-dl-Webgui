@@ -1,5 +1,5 @@
 import { session, WebContentsView } from "electron";
-import { PATREON_URL } from "../../Constants";
+import { PATREON_URL } from "../../../common/PatreonConstants";
 import type { PatreonPageAnalysis } from "../../PatreonPageAnalyzer";
 import PatreonPageAnalyzer from "../../PatreonPageAnalyzer";
 import type { PageInfo } from "../../types/UIConfig";

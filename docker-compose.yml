@@ -1,0 +1,16 @@
+services:
+  patreon-dl-web:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+      - "${CONTENT_PORT:-8080}:${CONTENT_PORT:-8080}"
+    environment:
+      WEB_TOKEN: ${WEB_TOKEN:?Set WEB_TOKEN in your environment or .env file}
+      DATA_PATH: /data
+      PORT: 3000
+      CONTENT_PORT: ${CONTENT_PORT:-8080}
+    volumes:
+      - "${DATA_DIR:-./data}:/data"

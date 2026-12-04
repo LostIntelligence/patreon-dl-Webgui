@@ -1,4 +1,4 @@
-import { PATREON_URL } from "../Constants";
+import { PATREON_URL } from "../../common/PatreonConstants";
 import type { MainProcessConstructor } from "../MainProcess";
 
 export function WebBrowserEventSupportMixin<

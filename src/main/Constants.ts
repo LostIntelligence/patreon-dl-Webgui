@@ -1,5 +1,6 @@
 import { app } from "electron";
 import path from "path";
+import { PATREON_URL } from "../common/PatreonConstants";
 import type { MainWindowProps } from "./MainWindow";
 import type { DeepRequired } from "patreon-dl";
 import { dirname } from "path";
@@ -8,8 +9,6 @@ import type { WebBrowserSettings } from "./config/WebBrowserSettings";
 import type { MaxVideoResolution } from "./types/UIConfig";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-
-export const PATREON_URL = "https://www.patreon.com";
 
 export const DEFAULT_MAIN_WINDOW_PROPS: MainWindowProps &
   DeepRequired<Omit<MainWindowProps, "position">> = {

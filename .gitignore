@@ -94,4 +94,8 @@ out/
 
 resources_out/
 
+# Docker web-mode data
+data/
+demo-data/
+
 test/

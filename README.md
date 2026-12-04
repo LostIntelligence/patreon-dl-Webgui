@@ -1,5 +1,3 @@
-<a href='https://ko-fi.com/C0C5RGOOP' target='_blank'><img height='36' style='border:0px;height:36px;' src='https://storage.ko-fi.com/cdn/kofi2.png?v=3' border='0' alt='Buy Me a Coffee at ko-fi.com' /></a>
-
 # patreon-dl-gui
 
 An Electron app that provides a GUI for [patreon-dl](https://github.com/patrickkfkan/patreon-dl).
@@ -148,6 +146,33 @@ To package the app for your OS:
 ```
 $ npm run make
 ```
+
+## Docker web mode
+
+The initial web-hosted mode provides a browser-based target workflow alongside the existing desktop app. It analyzes Patreon URLs with a session cookie supplied by the user and downloads to `./data/downloads`.
+
+Set a web access token of at least 24 characters, then build and start the service:
+
+```
+$ WEB_TOKEN='replace-with-a-long-random-token' docker compose up --build
+```
+
+Open `http://localhost:3000` (or `http://<server-ip>:<WEB_PORT>`) for the web interface. Enter the `WEB_TOKEN` value, provide a Patreon URL, and paste the `Cookie` request header from your own signed-in Patreon browser for patron-only pages. The cookie is kept in server memory and sent to Patreon for analysis/downloads; it is not written to the data volume. The interface supports page analysis, downloads, live logs, and aborting an active download.
+
+The content server starts automatically on port `8080` (configurable with `CONTENT_PORT`) and serves files from `./data/downloads`. Open `http://<server-ip>:<CONTENT_PORT>` to browse completed downloads. Unlike the app UI, the content server does not have access-token authentication; only publish this port on a trusted network, or protect it with a firewall/authenticated reverse proxy. Use HTTPS for remote access.
+
+To preview the content server without mixing fixtures into real downloads, generate an isolated demo library and point Compose at it:
+
+```
+$ WEB_TOKEN='replace-with-a-long-random-token' DATA_DIR=./demo-data docker compose up --build
+# Wait for "Content server listening", then stop the service with Ctrl+C.
+$ python3 scripts/seed-demo-data.py ./demo-data/downloads
+$ WEB_TOKEN='replace-with-a-long-random-token' DATA_DIR=./demo-data docker compose up --build
+```
+
+The seeder creates one fictional campaign, eight posts, and local SVG images. It refuses to add demo records if the target database already contains content, and it can be run again safely without duplicates.
+
+The web mode currently covers the core URL/cookie-to-download workflow. The legacy advanced configuration editor, native file dialogs, YouTube account configuration, and other desktop-only settings have not yet been ported; the Electron app remains available with `npm start` during this migration.
 
 ## Changelog
 

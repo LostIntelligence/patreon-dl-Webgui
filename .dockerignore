@@ -1,0 +1,7 @@
+.git
+.vite
+node_modules
+out
+resources_out
+data
+*.log

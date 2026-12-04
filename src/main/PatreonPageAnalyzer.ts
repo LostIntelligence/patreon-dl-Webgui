@@ -1,5 +1,5 @@
 import type { Tier } from "./types/UIConfig";
-import { PATREON_URL } from "./Constants";
+import { PATREON_URL } from "../common/PatreonConstants";
 import type { URLAnalysis } from "patreon-dl";
 import { load as cheerioLoad } from "cheerio";
 import PatreonDownloader from "patreon-dl";
