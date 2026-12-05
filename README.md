@@ -1,6 +1,6 @@
 # patreon-dl-gui
 
-An Electron app that provides a GUI for [patreon-dl](https://github.com/patrickkfkan/patreon-dl).
+A Node.js web interface for [patreon-dl](https://github.com/patrickkfkan/patreon-dl). The service hosts the download UI and a content browser on separate ports.
 
 ## Features
 
@@ -12,95 +12,27 @@ An Electron app that provides a GUI for [patreon-dl](https://github.com/patrickk
   - audio
   - attachments
   - embedded videos from YouTube, Vimeo and SproutVideo
-- Save campaign and content info
-- Extensively configurable, e.g.:
-  - Download only certain types of media
-  - Filter posts by tier, date published, type of media contained
-  - Download through proxy server
-- Access downloaded content through a web browser
+- Configure downloader options, filters, output formats, request behavior, and logging through the settings JSON editor
+- Import and export downloader settings as JSON
+- View live download logs and abort active downloads
+- Browse downloaded content through the automatically started content server
 
 > [!NOTE]  
 > Patreon-hosted videos protected by DRM are skipped by default. You can force-download them via "Include -> Protected media", but the downloaded files will remain unplayable due to encryption.
 
-## Installation
-
-[Download](https://github.com/patrickkfkan/patreon-dl-gui/releases) and install the package suitable for your system. Linux (RPM and DEB) and Windows x64 versions are provided. If you are on a different system, you may [run or package the app from source](#running--packaging-the-app-from-source).
-
-#### FFmpeg
-
-If you are going to download videos, you should also install [FFmpeg](https://www.ffmpeg.org/). This is required for most videos found on Patreon.
-
-#### yt-dlp
-
-If you intend to download embedded videos from Vimeo or SproutVideo, you are recommended to install [yt-dlp](https://github.com/yt-dlp/yt-dlp) and use the bundled helper script. See [Downloading embedded videos using helper script](#downloading-embedded-videos-using-helper-script).
-
-#### Deno
-
-If you intend to download embedded YouTube videos with the built-in YouTube downloader, you are recommended to install [Deno](https://deno.com/). It is used to sandbox code obtained from YouTube / Google servers. Without Deno, the code runs without isolation, increasing the risk of security vulnerabilities such as unauthorized access, data corruption, or malicious behavior.
-
-## Quick start guide
-
-- The UI consists of two major components: the editor and an embedded web browser.
-- In the embedded web browser, go to the Patreon page you want to download content from. For content that is accessible only through subscription (which you need to have), ensure you are logged in. Content that is downloadable includes:
-  - Posts by a creator
-  - A single post
-  - Posts in a collection
-  - Product purchased from a creator's shop
-- When you visit a Patreon page, the app checks whether it contains content that is downloadable. Identified *targets* are shown in the Download section of the editor, along with crucial data such as *cookie* which is required to download patron-only content.
-- Once a target is identified, you can configure the options to suit your needs. To get help about an option, select the "Show Help Icons" item in the Help menu.
-- To begin downloading the target, click the "play" button in the toolbar. You may also save the configuration to file and open it on another occasion.
-
-### Downloading embedded videos using helper script
-
-`patreon-dl-gui` provides a helper script to facilitate downloading of embedded videos from Vimeo and SproutVideo. The script uses [yt-dlp](https://github.com/yt-dlp/yt-dlp) in the process. The easiest way to set things up would be to:
-1. Download a [precompiled binary](https://github.com/yt-dlp/yt-dlp?tab=readme-ov-file#release-files) of `yt-dlp` suitable for your system.
-2. Then, in `patreon-dl-gui`, go to "Embeds -> Vimeo" / "Embeds -> SproutVideo".
-3. Select "Use helper script" for "Download method".
-4. Click the folder icon for "Path to yt-dlp" and select the downloaded binary.
-
 ## Browsing downloaded content
 
-Content downloaded by `patreon-dl-gui` v2.2.0 onwards can be accessed through a web browser. To do this, you need to configure and start a web server that serves content from the download destination directory.
+The content server starts with the web app and serves the mounted downloads directory at `http://<server-ip>:8080` by default. Change the port with `CONTENT_PORT`. It serves downloads created by this app and compatible `patreon-dl` releases.
 
-In `patreon-dl-gui`, say you've downloaded content to destination directory "C:\My Patreon Downloads". You would then do the following:
+## Settings and Compatibility
 
-- Open the `patreon-dl-gui (Server Console)` app, found in the `patreon-dl-gui` Start Menu folder on Windows or `Utilities` application menu folder on Linux (subject to your Linux distro / desktop environment).
-- Click the "Add" button in the toolbar and set the server's properties as follows:
-  | Property | Value |
-  |------|---------|
-  | Name | Anything will do |
-  | Data directory | Point to "C:\My Patreon Downloads" |
-  | Port | Leave as "Auto" |
-- Click the "Add" button. The server is now added and you should see a new entry in the table.
-- In the Action column of the added entry, click the "Start" button (play icon).
-- If server starts successfully, you should see the message "Running: `URL`" in the Status column. Click the URL to open it in a web browser and begin browsing the downloaded content.
-- If you have multiple destination directories, you can add a server for each of them.
-
-## Interoperability with `patreon-dl` CLI
-
-`patreon-dl-gui` is a standalone app that utilizes the `patreon-dl` library to download Patreon content. On the other hand, `patreon-dl` comes with a CLI tool that has the option to read downloader options from a config file.
-
-### Config files
-
-Generally speaking, config files saved in `patreon-dl-gui` can be passed to the `patreon-dl` CLI tool without issue, subject to the following exceptions:
-
-- The "Connect to YouTube account" option found in `patreon-dl-gui` has no equivalent in `patreon-dl` CLI config. You would have to connect to your YouTube account separately through executing `patreon-dl --configure-youtube`.
-- Like `patreon-dl-gui`, `patreon-dl` provides helper scripts for downloading embedded videos from Vimeo and SproutVideo, but you would have to set them up yourself in the config (see [example](https://raw.githubusercontent.com/patrickkfkan/patreon-dl/refs/heads/master/example-embed.conf)).
-
-What about the other way round? You should note that the config schema accepted by `patreon-dl` CLI is broader than that for `patreon-dl-gui`. This means, if you have a config file manually created for use by `patreon-dl` CLI, opening it in `patreon-dl-gui` will not necessarily import all the options therein. In particular:
-
-- Multiple targets are not supported.
-- For file logger configuration, sections other than `[logger.file.1]` are ignored. `patreon-dl-gui` only supports a single file logger configuration.
-
-When you open a config file, the app will notify you of any omitted or unsupported options.
-
-If you intend to create a config file in `patreon-dl-gui` for use with `patreon-dl` CLI, you should also ensure that the version of `patreon-dl` used by the app matches that of the CLI. See [Version matching](#version-matching).
+The web settings panel edits the `patreon-dl` `DownloaderOptions` object as JSON. It can import/export JSON option files; legacy desktop `.conf` files are not imported directly. The output directory is fixed to the mounted downloads directory for container safety, and Patreon cookies are supplied per analysis rather than persisted in settings.
 
 ### Browseability of downloaded content
 
 Through its bundled `patreon-dl-server` executable, `patreon-dl` v3.0.0 onwards can serve content downloaded by `patreon-dl-gui` v2.2.0 and higher.
 
-Through its server console app, `patreon-dl-gui` v2.3.0 onwards can serve content downloaded by `patreon-dl` v3.0.0 and higher.
+The content server can browse compatible downloads made by `patreon-dl` v3.0.0 and higher.
 
 As is the case with config files, to ensure there will be no compatibility issues, you should match the `patreon-dl-gui` version with the `patreon-dl` version used by it.
 
@@ -125,56 +57,69 @@ The following table lists the version of `patreon-dl` used by each version of `p
 | v2.9.0                   | v3.8.1                    |
 | v2.10.0                  | v3.9.0                    |
 
-## Running / packaging the app from source
+## Running from source
 
-You need [Node JS](https://nodejs.org) v22.12.0 or higher.
-
-To run in dev mode:
-
-```
-$ git clone https://github.com/patrickkfkan/patreon-dl-gui.git
-$ cd patreon-dl-gui
-$ npm i
-$ npm run start
-
-// To start the server console
-$ npm run start -- -- --server-console
-```
-
-To package the app for your OS:
-
-```
-$ npm run make
-```
+You need Node.js v22.12.0 or higher. Install dependencies with `npm install`, set `WEB_PASSWORD` to a password of at least 12 characters, then run `WEB_PASSWORD='<your-password>' npm start`. The interface listens on port `3000` by default; the content browser listens on port `8080`. Set `PORT` or `CONTENT_PORT` to change those ports.
 
 ## Docker web mode
 
-The initial web-hosted mode provides a browser-based target workflow alongside the existing desktop app. It analyzes Patreon URLs with a session cookie supplied by the user and downloads to `./data/downloads`.
+The app is a Node.js web service. It analyzes Patreon URLs with a session cookie supplied by the user and downloads to `./data/downloads`.
 
-Set a web access token of at least 24 characters, then build and start the service:
+Set a workspace password of at least 12 characters, then build and start the service:
 
 ```
-$ WEB_TOKEN='replace-with-a-long-random-token' docker compose up --build
+$ WEB_PASSWORD='replace-with-a-long-password' docker compose up --build
 ```
 
-Open `http://localhost:3000` (or `http://<server-ip>:<WEB_PORT>`) for the web interface. Enter the `WEB_TOKEN` value, provide a Patreon URL, and paste the `Cookie` request header from your own signed-in Patreon browser for patron-only pages. The cookie is kept in server memory and sent to Patreon for analysis/downloads; it is not written to the data volume. The interface supports page analysis, downloads, live logs, and aborting an active download.
+Open `http://localhost:3000` (or `http://<server-ip>:<WEB_PORT>`) and sign in with `WEB_PASSWORD`. A successful login creates a 12-hour HttpOnly, SameSite session cookie; the browser UI no longer handles an API bearer token. For patron-only pages, paste the `Cookie` request header from your own signed-in Patreon browser. The Patreon cookie is kept in server memory and sent to Patreon for analysis/downloads; it is not written to the data volume. The interface supports page analysis, downloads, live logs, settings, and aborting an active download.
 
-The content server starts automatically on port `8080` (configurable with `CONTENT_PORT`) and serves files from `./data/downloads`. Open `http://<server-ip>:<CONTENT_PORT>` to browse completed downloads. Unlike the app UI, the content server does not have access-token authentication; only publish this port on a trusted network, or protect it with a firewall/authenticated reverse proxy. Use HTTPS for remote access.
+When using HTTPS through a reverse proxy, set `COOKIE_SECURE=true` so session cookies are sent only over HTTPS. The content server on port `8080` is separate and does not have login protection; only expose it on a trusted network or put it behind an authenticated reverse proxy.
+
+Password login is enabled by default. For a fully isolated host, you can explicitly disable it and bind both Docker ports to loopback:
+
+```
+$ AUTH_MODE=none WEB_BIND_ADDRESS=127.0.0.1 CONTENT_BIND_ADDRESS=127.0.0.1 docker compose up --build
+```
+
+In this mode, neither the API nor content browser has access control. Do not use it when the ports are reachable by other machines. `AUTH_MODE=none` is an explicit opt-out; password mode remains the default.
+
+The content server starts automatically on port `8080` (configurable with `CONTENT_PORT`) and serves files from `./data/downloads`. Open `http://<server-ip>:<CONTENT_PORT>` to browse completed downloads. Unlike the app UI, the content server does not require the workspace password; only publish this port on a trusted network, or protect it with a firewall/authenticated reverse proxy. Use HTTPS for remote access.
 
 To preview the content server without mixing fixtures into real downloads, generate an isolated demo library and point Compose at it:
 
 ```
-$ WEB_TOKEN='replace-with-a-long-random-token' DATA_DIR=./demo-data docker compose up --build
+$ WEB_PASSWORD='replace-with-a-long-password' DATA_DIR=./demo-data docker compose up --build
 # Wait for "Content server listening", then stop the service with Ctrl+C.
 $ python3 scripts/seed-demo-data.py ./demo-data/downloads
-$ WEB_TOKEN='replace-with-a-long-random-token' DATA_DIR=./demo-data docker compose up --build
+$ WEB_PASSWORD='replace-with-a-long-password' DATA_DIR=./demo-data docker compose up --build
 ```
 
 The seeder creates one fictional campaign, eight posts, and local SVG images. It refuses to add demo records if the target database already contains content, and it can be run again safely without duplicates.
 
-The web mode currently covers the core URL/cookie-to-download workflow. The legacy advanced configuration editor, native file dialogs, YouTube account configuration, and other desktop-only settings have not yet been ported; the Electron app remains available with `npm start` during this migration.
+The web settings panel supports the `patreon-dl` downloader options as JSON, saves them in the data volume, and can import/export JSON settings. The browser provides file selection for config import/export; output is constrained to the mounted downloads directory. Patreon cookies are entered per analysis and are held in memory only. Browser-based automatic cookie acquisition and YouTube account linking are not available in a server-hosted app.
+
+## Electron vs Web
+
+| Area | Electron releases (through v2.10.0) | Web v3.0.0 |
+| --- | --- | --- |
+| Launch | Installed desktop app | Node.js or Docker service at `IP:port` |
+| Patreon page | Embedded browser with session/cookie capture | Enter a Patreon URL and paste a cookie for restricted content |
+| Configuration | Native editor and `.conf` files | `patreon-dl` options JSON editor with browser import/export |
+| Download output | User-selected local directory | Mounted data directory, fixed to `data/downloads` in Docker |
+| Download browsing | Separate Server Console, started manually | Content server starts with the app on its own port |
+| Access control | Local desktop user | Password and expiring HTTP-only session cookie by default; optional no-auth mode for isolated hosts |
+| YouTube account link | Built-in account configuration | Not available; custom downloader options can still be configured |
+| Packaging | Windows/Linux desktop installers | Docker image or Node.js service |
 
 ## Changelog
+
+v3.0.0
+- Replace the Electron desktop app with a Node.js web service and Docker deployment.
+- Start the content browser automatically alongside the download interface.
+- Add persistent downloader options with JSON import/export.
+- Replace the browser-visible API token with password login, login throttling, and expiring HTTP-only session cookies.
+- Allow explicitly disabling login for services isolated behind loopback binding or network controls.
+- Remove embedded browser login, native file dialogs, YouTube account linking, and direct legacy `.conf` import.
 
 v2.10.0
 - Update `patreon-dl` library to v3.9.0 ([changelog](https://github.com/patrickkfkan/patreon-dl/blob/f35991806e4c14a449b8822e1286282c00c9a91a/CHANGELOG.md)).

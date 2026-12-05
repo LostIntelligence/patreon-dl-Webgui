@@ -1,21 +1,22 @@
 {
   "compilerOptions": {
     "target": "ES2022",
-    "jsx": "react-jsx",
     "allowJs": true,
     "module": "esnext",
     "esModuleInterop": true,
     "noImplicitAny": true,
     "sourceMap": true,
-    "baseUrl": ".",
+    "rootDir": "src",
     "outDir": "dist",
-    "moduleResolution": "node",
+    "moduleResolution": "bundler",
     "resolveJsonModule": true,
-    "strict": true,
-    "paths": {
-      "*": ["node_modules/*"]
-    }
+    "strict": true
   },
-  "include": ["src/**/*"],
+  "include": [
+    "src/web/server.ts",
+    "src/main/PatreonPageAnalyzer.ts",
+    "src/main/DownloaderConsoleLogger.ts",
+    "src/common/PatreonConstants.ts"
+  ],
   "exclude": ["node_modules", "out"]
 }

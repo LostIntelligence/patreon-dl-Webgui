@@ -1,11 +1,13 @@
-const tokenInput = document.querySelector("#access-token");
-const tokenStorageKey = "patreon-dl-web-token";
-tokenInput.value = sessionStorage.getItem(tokenStorageKey) || "";
-
 const elements = {
   serviceState: document.querySelector(".service-state"),
   serviceLabel: document.querySelector("#service-label"),
   contentLink: document.querySelector("#content-link"),
+  optionsJSON: document.querySelector("#options-json"),
+  settingsState: document.querySelector("#settings-state"),
+  loginGate: document.querySelector("#login-gate"),
+  loginPassword: document.querySelector("#login-password"),
+  loginError: document.querySelector("#login-error"),
+  logoutButton: document.querySelector("#logout-button"),
   targetURL: document.querySelector("#target-url"),
   cookie: document.querySelector("#patreon-cookie"),
   analysisStatus: document.querySelector("#analysis-status"),
@@ -24,6 +26,7 @@ const elements = {
 
 let logCount = 0;
 let toastTimer;
+let eventStreamController = null;
 
 function showToast(message) {
   elements.toast.textContent = message;
@@ -35,14 +38,17 @@ function showToast(message) {
 async function api(path, options = {}) {
   const response = await fetch(`/api${path}`, {
     ...options,
+    credentials: "same-origin",
     headers: {
-      Authorization: `Bearer ${tokenInput.value.trim()}`,
       ...(options.body ? { "Content-Type": "application/json" } : {}),
       ...options.headers
     }
   });
   const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result.error || `Request failed (${response.status})`);
+  if (!response.ok) {
+    if (response.status === 401 && !path.startsWith("/auth/")) showLoginGate();
+    throw new Error(result.error || `Request failed (${response.status})`);
+  }
   return result;
 }
 
@@ -65,7 +71,12 @@ function addLog(text, level = "info") {
 }
 
 async function connectEvents() {
-  const response = await fetch("/api/events", { headers: { Authorization: `Bearer ${tokenInput.value.trim()}` } });
+  eventStreamController?.abort();
+  eventStreamController = new AbortController();
+  const response = await fetch("/api/events", {
+    credentials: "same-origin",
+    signal: eventStreamController.signal
+  });
   if (!response.ok || !response.body) throw new Error("Could not connect to download events.");
   elements.serviceState.classList.add("ready");
   elements.serviceLabel.textContent = "Connected";
@@ -90,9 +101,12 @@ async function connectEvents() {
           setDownloading(false);
           showToast(payload.error || (payload.aborted ? "Download stopped." : "Download complete."));
         }
+        if (type === "authExpired") showLoginGate();
       }
     }
-  })().catch((error) => showToast(error.message));
+  })().catch((error) => {
+    if (!eventStreamController?.signal.aborted) showToast(error.message);
+  });
 }
 
 async function refreshSession() {
@@ -108,16 +122,113 @@ async function refreshSession() {
   setDownloading(session.downloading);
 }
 
-async function authenticate() {
-  if (!tokenInput.value.trim()) throw new Error("Enter the WEB_TOKEN value first.");
-  sessionStorage.setItem(tokenStorageKey, tokenInput.value.trim());
+async function loadSettings() {
+  const { options } = await api("/config");
+  elements.optionsJSON.value = JSON.stringify(options, null, 2);
+  elements.settingsState.textContent = "Settings loaded";
+}
+
+function showLoginGate() {
+  elements.loginGate.hidden = false;
+  elements.logoutButton.hidden = true;
+  elements.serviceLabel.textContent = "Sign in required";
+  elements.loginPassword.focus();
+}
+
+async function openWorkspace(authRequired = true) {
+  elements.loginGate.hidden = true;
+  elements.logoutButton.hidden = !authRequired;
   await refreshSession();
+  await loadSettings();
   await connectEvents();
 }
 
-tokenInput.addEventListener("change", () => {
-  sessionStorage.setItem(tokenStorageKey, tokenInput.value.trim());
-  authenticate().catch((error) => showToast(error.message));
+document.querySelector("#login-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  elements.loginError.textContent = "";
+  const button = event.currentTarget.querySelector("button[type=submit]");
+  button.disabled = true;
+  try {
+    await api("/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ password: elements.loginPassword.value })
+    });
+    elements.loginPassword.value = "";
+    await openWorkspace();
+  } catch (error) {
+    elements.loginError.textContent = error.message;
+  } finally { button.disabled = false; }
+});
+
+elements.logoutButton.addEventListener("click", async () => {
+  try {
+    await api("/auth/logout", { method: "POST", body: "{}" });
+    eventStreamController?.abort();
+    showLoginGate();
+  } catch (error) { showToast(error.message); }
+});
+
+document.querySelector("#save-settings").addEventListener("click", async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  elements.settingsState.textContent = "Saving…";
+  try {
+    const options = JSON.parse(elements.optionsJSON.value);
+    await api("/config", { method: "PUT", body: JSON.stringify({ options }) });
+    elements.settingsState.textContent = "Saved";
+    showToast("Download settings saved.");
+  } catch (error) {
+    elements.settingsState.textContent = "Invalid settings";
+    showToast(error instanceof SyntaxError ? "Settings must be valid JSON." : error.message);
+  } finally { button.disabled = false; }
+});
+
+document.querySelector("#reset-settings").addEventListener("click", async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    await api("/config", { method: "PUT", body: JSON.stringify({ options: {} }) });
+    await loadSettings();
+    showToast("Download settings reset to defaults.");
+  } catch (error) { showToast(error.message); }
+  finally { button.disabled = false; }
+});
+
+document.querySelector("#import-settings").addEventListener("click", () => {
+  document.querySelector("#settings-file").click();
+});
+
+document.querySelector("#settings-file").addEventListener("change", async (event) => {
+  const [file] = event.currentTarget.files;
+  if (!file) return;
+  try {
+    const options = JSON.parse(await file.text());
+    if (!options || typeof options !== "object" || Array.isArray(options)) {
+      throw new Error("The config file must contain a JSON object.");
+    }
+    elements.optionsJSON.value = JSON.stringify(options, null, 2);
+    await api("/config", { method: "PUT", body: JSON.stringify({ options }) });
+    elements.settingsState.textContent = `Imported ${file.name}`;
+    showToast("Settings imported and saved.");
+  } catch (error) {
+    showToast(error instanceof SyntaxError ? "The selected file is not valid JSON." : error.message);
+  } finally {
+    event.currentTarget.value = "";
+  }
+});
+
+document.querySelector("#export-settings").addEventListener("click", () => {
+  try {
+    const options = JSON.parse(elements.optionsJSON.value);
+    const blob = new Blob([`${JSON.stringify(options, null, 2)}\n`], { type: "application/json" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = "patreon-dl-options.json";
+    link.click();
+    URL.revokeObjectURL(link.href);
+  } catch (error) {
+    showToast(error instanceof SyntaxError ? "Save valid JSON settings before exporting." : error.message);
+  }
 });
 
 document.querySelector("#analyze-form").addEventListener("submit", async (event) => {
@@ -165,4 +276,6 @@ document.querySelector("#clear-log").addEventListener("click", () => {
   elements.logCount.textContent = "0 entries";
 });
 
-if (tokenInput.value) authenticate().catch((error) => showToast(error.message));
+api("/auth/session")
+  .then(({ authenticated, authRequired }) => authenticated ? openWorkspace(authRequired) : showLoginGate())
+  .catch(() => showLoginGate());

@@ -19,6 +19,7 @@
       </a>
       <div class="topbar-right">
         <span class="service-state"><i id="service-dot"></i><span id="service-label">Connecting</span></span>
+        <button id="logout-button" class="quiet-button" type="button" hidden>Sign out</button>
       </div>
     </header>
 
@@ -31,16 +32,28 @@
         <div class="volume-label"><span class="volume-dot"></span> Downloads <a id="content-link" href="#" target="_blank" rel="noreferrer">Browse files ↗</a></div>
       </section>
 
-      <section class="connection-row" aria-label="Access and Patreon session">
-        <label class="token-field">
-          <span>Web access token</span>
-          <input id="access-token" type="password" autocomplete="current-password" placeholder="Enter WEB_TOKEN" />
-        </label>
+      <section class="connection-row" aria-label="Patreon session">
         <label class="cookie-field">
           <span>Patreon cookie header <small>Optional for public pages</small></span>
           <input id="patreon-cookie" type="password" autocomplete="off" placeholder="Paste Cookie header from a signed-in Patreon request" />
         </label>
       </section>
+
+      <details class="settings-drawer">
+        <summary><span><b>Download settings</b><small>patreon-dl options · saved on this server</small></span><span id="settings-state">Load settings</span></summary>
+        <div class="settings-body">
+          <label for="options-json">Downloader options</label>
+          <textarea id="options-json" spellcheck="false" aria-describedby="options-note"></textarea>
+          <p id="options-note">JSON options passed to <code>patreon-dl</code>. Output stays in the mounted downloads directory; session cookies are never saved here. External downloader commands run inside this container.</p>
+          <div class="settings-actions">
+            <button id="save-settings" class="primary-button" type="button">Save settings</button>
+            <button id="reset-settings" class="secondary-button" type="button">Reset to defaults</button>
+            <button id="import-settings" class="secondary-button" type="button">Import JSON</button>
+            <button id="export-settings" class="secondary-button" type="button">Export JSON</button>
+            <input id="settings-file" type="file" accept="application/json,.json" hidden />
+          </div>
+        </div>
+      </details>
 
       <div class="main-grid">
         <section class="target-panel" aria-labelledby="target-heading">
@@ -86,5 +99,16 @@
     </main>
 
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <div id="login-gate" class="login-gate" hidden>
+      <form id="login-form" class="login-panel">
+        <span class="brand-mark">P</span>
+        <p class="eyebrow">PRIVATE WEB WORKSPACE</p>
+        <h2>Sign in</h2>
+        <label for="login-password">Workspace password</label>
+        <input id="login-password" type="password" autocomplete="current-password" required />
+        <p id="login-error" class="login-error" aria-live="polite"></p>
+        <button class="primary-button" type="submit">Continue</button>
+      </form>
+    </div>
   </body>
 </html>

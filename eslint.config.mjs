@@ -1,6 +1,5 @@
 import globals from "globals";
 import eslint from "@eslint/js";
-import reactPlugin from "eslint-plugin-react";
 import tseslint from "typescript-eslint";
 import unusedImports from "eslint-plugin-unused-imports";
 import { defineConfig } from "eslint/config";
@@ -11,8 +10,6 @@ export default defineConfig(
   },
   eslint.configs.recommended,
   tseslint.configs.recommended,
-  reactPlugin.configs.flat.recommended,
-  reactPlugin.configs.flat["jsx-runtime"],
   {
     files: ["src/**/*.ts", "src/**/*.tsx"],
     languageOptions: {
@@ -37,12 +34,6 @@ export default defineConfig(
         }
       ],
       "@typescript-eslint/consistent-type-imports": "error",
-      "react/prop-types": "off"
     },
-    settings: {
-      react: {
-        version: "detect"
-      }
-    }
   }
 );

@@ -5,10 +5,12 @@ services:
       dockerfile: docker/Dockerfile
     restart: unless-stopped
     ports:
-      - "${WEB_PORT:-3000}:3000"
-      - "${CONTENT_PORT:-8080}:${CONTENT_PORT:-8080}"
+      - "${WEB_BIND_ADDRESS:-0.0.0.0}:${WEB_PORT:-3000}:3000"
+      - "${CONTENT_BIND_ADDRESS:-0.0.0.0}:${CONTENT_PORT:-8080}:${CONTENT_PORT:-8080}"
     environment:
-      WEB_TOKEN: ${WEB_TOKEN:?Set WEB_TOKEN in your environment or .env file}
+      AUTH_MODE: ${AUTH_MODE:-password}
+      WEB_PASSWORD: ${WEB_PASSWORD:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
       DATA_PATH: /data
       PORT: 3000
       CONTENT_PORT: ${CONTENT_PORT:-8080}

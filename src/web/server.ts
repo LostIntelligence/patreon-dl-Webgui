@@ -1,8 +1,14 @@
 import express, { type Response } from "express";
 import path from "node:path";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import PatreonDownloader, { WebServer } from "patreon-dl";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import PatreonDownloader, {
+  getDefaultDownloaderOptions,
+  DateTime,
+  WebServer,
+  type DownloaderOptions
+} from "patreon-dl";
 import DownloaderConsoleLogger from "../main/DownloaderConsoleLogger";
 import PatreonPageAnalyzer from "../main/PatreonPageAnalyzer";
 import { PATREON_URL } from "../common/PatreonConstants";
@@ -10,16 +16,24 @@ import { PATREON_URL } from "../common/PatreonConstants";
 const port = Number(process.env.PORT || 3000);
 const contentPort = Number(process.env.CONTENT_PORT || 8080);
 const dataPath = process.env.DATA_PATH || "/data";
-const webToken = process.env.WEB_TOKEN;
+const configPath = path.join(dataPath, "downloader-options.json");
+const authMode = process.env.AUTH_MODE || "password";
+const webPassword = process.env.WEB_PASSWORD;
+const secureCookies = process.env.COOKIE_SECURE === "true";
+const sessionCookieName = "patreon_dl_session";
+const sessionLifetimeMs = 12 * 60 * 60 * 1000;
 const defaultUserAgent =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36 Edg/119.0.0.0";
 const publicDirectory = path.join(path.dirname(fileURLToPath(import.meta.url)), "public");
 
-if (!webToken) {
-  throw new Error("WEB_TOKEN must be set before starting the web server.");
+if (authMode !== "password" && authMode !== "none") {
+  throw new Error('AUTH_MODE must be either "password" or "none".');
 }
-if (webToken.length < 24) {
-  throw new Error("WEB_TOKEN must be at least 24 characters long.");
+if (authMode === "password" && !webPassword) {
+  throw new Error("WEB_PASSWORD must be set when AUTH_MODE=password.");
+}
+if (authMode === "password" && webPassword!.length < 12) {
+  throw new Error("WEB_PASSWORD must be at least 12 characters long.");
 }
 if (
   !Number.isInteger(contentPort) ||
@@ -34,12 +48,98 @@ const app = express();
 app.use(express.json({ limit: "1mb" }));
 app.use(express.static(publicDirectory));
 
-app.use("/api", (request, response, next) => {
-  if (request.headers.authorization !== `Bearer ${webToken}`) {
-    response.status(401).json({ error: "Invalid access token" });
+const sessions = new Map<string, number>();
+const loginFailures = new Map<string, { count: number; resetAt: number }>();
+const eventClients = new Map<Response, string>();
+
+function readSessionId(request: express.Request) {
+  const cookieHeader = request.headers.cookie || "";
+  const cookie = cookieHeader
+    .split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(`${sessionCookieName}=`));
+  return cookie?.slice(sessionCookieName.length + 1) || "";
+}
+
+function isAuthenticated(request: express.Request) {
+  const sessionId = readSessionId(request);
+  const expiresAt = sessions.get(sessionId);
+  if (!expiresAt) return false;
+  if (expiresAt <= Date.now()) {
+    sessions.delete(sessionId);
+    return false;
+  }
+  return true;
+}
+
+function setSessionCookie(response: Response, sessionId: string, maxAgeSeconds: number) {
+  const secureAttribute = secureCookies ? "; Secure" : "";
+  response.setHeader(
+    "Set-Cookie",
+    `${sessionCookieName}=${sessionId}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSeconds}${secureAttribute}`
+  );
+}
+
+app.get("/api/auth/session", (request, response) => {
+  response.json({
+    authenticated: authMode === "none" || isAuthenticated(request),
+    authRequired: authMode === "password"
+  });
+});
+
+app.post("/api/auth/login", (request, response) => {
+  if (authMode === "none") {
+    response.status(409).json({ error: "Password login is disabled." });
     return;
   }
-  next();
+  const clientAddress = request.ip || request.socket.remoteAddress || "unknown";
+  const now = Date.now();
+  const failure = loginFailures.get(clientAddress);
+  if (failure && failure.resetAt > now && failure.count >= 8) {
+    response.status(429).json({ error: "Too many login attempts. Try again in 15 minutes." });
+    return;
+  }
+  const suppliedPassword = String(request.body?.password || "");
+  const expectedHash = createHash("sha256").update(webPassword!).digest();
+  const suppliedHash = createHash("sha256").update(suppliedPassword).digest();
+  if (!timingSafeEqual(expectedHash, suppliedHash)) {
+    const currentFailure = failure && failure.resetAt > now ? failure : { count: 0, resetAt: now + 15 * 60 * 1000 };
+    currentFailure.count += 1;
+    loginFailures.set(clientAddress, currentFailure);
+    response.status(401).json({ error: "Incorrect password." });
+    return;
+  }
+  loginFailures.delete(clientAddress);
+  const sessionId = randomBytes(32).toString("hex");
+  sessions.set(sessionId, now + sessionLifetimeMs);
+  setSessionCookie(response, sessionId, sessionLifetimeMs / 1000);
+  response.json({ authenticated: true });
+});
+
+app.post("/api/auth/logout", (request, response) => {
+  if (authMode === "none") {
+    response.json({ authenticated: true });
+    return;
+  }
+  const sessionId = readSessionId(request);
+  sessions.delete(sessionId);
+  for (const [client, clientSessionId] of eventClients) {
+    if (clientSessionId === sessionId) {
+      client.write(`event: authExpired\ndata: {}\n\n`);
+      client.end();
+      eventClients.delete(client);
+    }
+  }
+  setSessionCookie(response, "", 0);
+  response.json({ authenticated: false });
+});
+
+app.use("/api", (request, response, next) => {
+  if (authMode === "none" || isAuthenticated(request)) {
+    next();
+    return;
+  }
+  response.status(401).json({ error: "Sign in to continue." });
 });
 
 let currentAnalysis: {
@@ -51,14 +151,49 @@ let currentAnalysis: {
 } | null = null;
 let activeAbortController: AbortController | null = null;
 let contentServer: WebServer | null = null;
-const eventClients = new Set<Response>();
+
+type SavedDownloaderOptions = Omit<DownloaderOptions, "cookie" | "logger">;
+
+async function loadDownloaderOptions(): Promise<SavedDownloaderOptions> {
+  try {
+    const stored = JSON.parse(await readFile(configPath, "utf8")) as DownloaderOptions;
+    const { cookie: _cookie, logger: _logger, ...options } = {
+      ...getDefaultDownloaderOptions(),
+      ...stored,
+      outDir: path.join(dataPath, "downloads")
+    };
+    return options;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw error;
+    }
+    const { cookie: _cookie, logger: _logger, ...options } =
+      getDefaultDownloaderOptions();
+    options.outDir = path.join(dataPath, "downloads");
+    return options;
+  }
+}
 
 function publish(type: string, payload: unknown) {
   const message = `event: ${type}\ndata: ${JSON.stringify(payload)}\n\n`;
-  for (const client of eventClients) {
+  for (const client of eventClients.keys()) {
     client.write(message);
   }
 }
+
+const sessionExpiryTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [client, sessionId] of eventClients) {
+    const expiresAt = sessions.get(sessionId);
+    if (!expiresAt || expiresAt <= now) {
+      client.write(`event: authExpired\ndata: {}\n\n`);
+      client.end();
+      eventClients.delete(client);
+      sessions.delete(sessionId);
+    }
+  }
+}, 60_000);
+sessionExpiryTimer.unref();
 
 function isPatreonHost(hostname: string) {
   const host = hostname.toLowerCase();
@@ -190,6 +325,48 @@ app.get("/api/session", (_request, response) => {
   });
 });
 
+app.get("/api/config", async (_request, response) => {
+  try {
+    const options = await loadDownloaderOptions();
+    response.json({ options });
+  } catch (error) {
+    response.status(500).json({ error: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+app.put("/api/config", async (request, response) => {
+  try {
+    const submitted = request.body?.options;
+    if (!submitted || typeof submitted !== "object" || Array.isArray(submitted)) {
+      response.status(400).json({ error: "Options must be a JSON object." });
+      return;
+    }
+    const { cookie: _cookie, logger: _logger, ...options } = {
+      ...getDefaultDownloaderOptions(),
+      ...submitted,
+      outDir: path.join(dataPath, "downloads")
+    } as DownloaderOptions;
+    if (
+      options.request &&
+      (typeof options.request !== "object" || Array.isArray(options.request))
+    ) {
+      response.status(400).json({ error: 'The "request" setting must be an object.' });
+      return;
+    }
+    if (
+      options.include &&
+      (typeof options.include !== "object" || Array.isArray(options.include))
+    ) {
+      response.status(400).json({ error: 'The "include" setting must be an object.' });
+      return;
+    }
+    await writeFile(configPath, `${JSON.stringify(options, null, 2)}\n`, "utf8");
+    response.json({ success: true });
+  } catch (error) {
+    response.status(400).json({ error: error instanceof Error ? error.message : String(error) });
+  }
+});
+
 app.post("/api/analyze", async (request, response) => {
   try {
     const url = new URL(String(request.body?.url || PATREON_URL));
@@ -232,7 +409,7 @@ app.get("/api/events", (request, response) => {
   response.setHeader("Cache-Control", "no-cache");
   response.setHeader("Connection", "keep-alive");
   response.flushHeaders();
-  eventClients.add(response);
+  eventClients.set(response, readSessionId(request));
   response.write(`event: status\ndata: ${JSON.stringify({ downloading: !!activeAbortController })}\n\n`);
   request.on("close", () => eventClients.delete(response));
 });
@@ -254,12 +431,29 @@ app.post("/api/download", async (_request, response) => {
   response.status(202).json({ accepted: true });
 
   try {
-    const downloader = await PatreonDownloader.getInstance(currentAnalysis.bootstrapData as never, {
+    const savedOptions = await loadDownloaderOptions();
+    const downloaderOptions = {
+      ...savedOptions,
       cookie: currentAnalysis.cookie,
       outDir: path.join(dataPath, "downloads"),
-      request: { userAgent: currentAnalysis.userAgent },
+      request: { ...savedOptions.request, userAgent: currentAnalysis.userAgent },
       logger
-    });
+    };
+    for (const dateRange of [
+      downloaderOptions.include?.postsPublished,
+      downloaderOptions.include?.productsPublished
+    ]) {
+      if (typeof dateRange?.after === "string") {
+        dateRange.after = DateTime.from(dateRange.after);
+      }
+      if (typeof dateRange?.before === "string") {
+        dateRange.before = DateTime.from(dateRange.before);
+      }
+    }
+    const downloader = await PatreonDownloader.getInstance(
+      currentAnalysis.bootstrapData as never,
+      downloaderOptions
+    );
     await downloader.start({ signal: abortController.signal });
     publish("complete", { aborted: abortController.signal.aborted, error: null });
   } catch (error) {
@@ -298,13 +492,16 @@ async function start() {
   });
   await contentServer.start();
   console.log(`Content server listening on port ${contentPort}`);
+  if (authMode === "none") {
+    console.warn("WARNING: AUTH_MODE=none; anyone who can reach the web port can control downloads and settings.");
+  }
 
   const server = app.listen(port, "0.0.0.0", () => {
     console.log(`Web app listening on port ${port}`);
   });
   const shutdown = async () => {
     activeAbortController?.abort();
-    eventClients.forEach((client) => client.end());
+    for (const client of eventClients.keys()) client.end();
     eventClients.clear();
     await contentServer?.stop();
     await new Promise<void>((resolve, reject) => {
