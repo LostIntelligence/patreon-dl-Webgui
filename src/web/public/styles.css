@@ -54,7 +54,7 @@ code { font: 10px var(--mono); color: #3d5646; background: #e8ede8; padding: 4px
 #settings-state { margin-left: auto; color: #78867c; font: 9px var(--mono); }
 .settings-body { padding: 6px 0 20px; }
 .settings-body label { display: block; margin: 0 0 7px; color: #56645a; font-size: 11px; font-weight: 700; }
-#options-json { display: block; width: 100%; min-height: 300px; resize: vertical; padding: 13px; border: 1px solid #cdd7cf; border-radius: 4px; outline: none; background: #1d2721; color: #d3e2d6; font: 11px/1.6 var(--mono); tab-size: 2; }
+#options-json { display: block; width: 100%; min-height: 300px; resize: vertical; padding: 13px; border: 1px solid #cdd7cf; border-radius: 4px; outline: none; background: #1d2721; color: #d3e2d6; font: 14px/1.5 "Droid Sans Mono", Consolas, "Courier New", monospace; tab-size: 2; }
 #options-json:focus { border-color: #65957a; box-shadow: 0 0 0 3px #266e5118; }
 .settings-body > p { margin: 9px 0 0; color: #77837a; font-size: 10px; line-height: 1.6; }
 .settings-actions { display: flex; gap: 9px; margin-top: 13px; }

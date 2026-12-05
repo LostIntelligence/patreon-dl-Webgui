@@ -181,19 +181,22 @@ function publish(type: string, payload: unknown) {
   }
 }
 
-const sessionExpiryTimer = setInterval(() => {
-  const now = Date.now();
-  for (const [client, sessionId] of eventClients) {
-    const expiresAt = sessions.get(sessionId);
-    if (!expiresAt || expiresAt <= now) {
-      client.write(`event: authExpired\ndata: {}\n\n`);
-      client.end();
-      eventClients.delete(client);
-      sessions.delete(sessionId);
-    }
-  }
-}, 60_000);
-sessionExpiryTimer.unref();
+const sessionExpiryTimer =
+  authMode === "password" ?
+    setInterval(() => {
+      const now = Date.now();
+      for (const [client, sessionId] of eventClients) {
+        const expiresAt = sessions.get(sessionId);
+        if (!expiresAt || expiresAt <= now) {
+          client.write(`event: authExpired\ndata: {}\n\n`);
+          client.end();
+          eventClients.delete(client);
+          sessions.delete(sessionId);
+        }
+      }
+    }, 60_000)
+  : null;
+sessionExpiryTimer?.unref();
 
 function isPatreonHost(hostname: string) {
   const host = hostname.toLowerCase();
