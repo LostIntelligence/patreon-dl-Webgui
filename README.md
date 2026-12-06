@@ -107,6 +107,16 @@ Do not copy `Set-Cookie` response headers or paste text that includes the `Cooki
 
 The cookie is sent only while the Patreon page is analyzed and for that analysis's download. Patreon may expire or revoke it, in which case extract a new one and analyze the page again. Treat the header as a password, because it grants access to your Patreon session. Only use it on a trusted instance, and never share or publish it.
 
+### Troubleshooting a 403 response
+
+A `403 Forbidden` response is not always a Patreon membership error. It can also come from Cloudflare when it challenges the downloader's server-side request before Patreon serves the page. You can confirm this in the server logs or with a request tool: look for a Cloudflare `Cf-Mitigated: challenge` header or challenge HTML in the response.
+
+If a public post is publicly marked as accessible and it still returns `403`, try first with no cookie to confirm that the URL is reachable. If the post works in an ordinary browser but not through the app, the server's IP address may be blocked or challenged. A valid Patreon cookie only authenticates Patreon; it cannot always bypass a Cloudflare challenge or anti-bot check. Hosting the app with a different egress IP, or retrying from a residential network, may be required.
+
+Failed page analyses are logged to the app's standard output, including the HTTP status and Cloudflare challenge details when Patreon provides them. With Docker Compose, view them using `docker compose logs -f patreon-dl-web`. Cookie values and response bodies are not logged.
+
+This differs from an authorization failure for patron-only content: membership or purchase access is still required for restricted posts. A session can be valid even if the account does not have access to a specific patron-only post.
+
 When using HTTPS through a reverse proxy, set `COOKIE_SECURE` to `"true"` in the Compose file so session cookies are sent only over HTTPS. The content server on port `8080` is separate and does not have login protection; only expose it on a trusted network or put it behind an authenticated reverse proxy.
 
 Password login is enabled by default. For a fully isolated host, you can explicitly disable it and bind both Docker ports to loopback by editing the Compose file:
