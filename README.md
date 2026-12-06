@@ -65,36 +65,36 @@ You need Node.js v22.12.0 or higher. Install dependencies with `npm install`, se
 
 The app is a Node.js web service. It analyzes Patreon URLs with a session cookie supplied by the user and downloads to `./data/downloads`.
 
-Set a workspace password of at least 12 characters, then build and start the service:
+To run it without cloning the repository, download `docker-compose.yml` into a new directory:
 
 ```
-$ WEB_PASSWORD='replace-with-a-long-password' docker compose up --build
+$ curl -O https://raw.githubusercontent.com/LostIntelligence/patreon-dl-Webgui/master/docker-compose.yml
 ```
 
-Open `http://localhost:3000` (or `http://<server-ip>:<WEB_PORT>`) and sign in with `WEB_PASSWORD`. A successful login creates a 12-hour HttpOnly, SameSite session cookie; the browser UI no longer handles an API bearer token. For patron-only pages, paste the `Cookie` request header from your own signed-in Patreon browser. The Patreon cookie is kept in server memory and sent to Patreon for analysis/downloads; it is not written to the data volume. The interface supports page analysis, downloads, live logs, settings, and aborting an active download.
+Before starting, open `docker-compose.yml` and replace the `WEB_PASSWORD` placeholder with your own password of at least 12 characters. No `.env` file is needed.
 
-When using HTTPS through a reverse proxy, set `COOKIE_SECURE=true` so session cookies are sent only over HTTPS. The content server on port `8080` is separate and does not have login protection; only expose it on a trusted network or put it behind an authenticated reverse proxy.
+The password is stored in plaintext in the Compose file and is visible to users who can inspect the container. Do not share or commit your edited file.
 
-Password login is enabled by default. For a fully isolated host, you can explicitly disable it and bind both Docker ports to loopback:
+Then pull and start the image:
 
 ```
-$ AUTH_MODE=none WEB_BIND_ADDRESS=127.0.0.1 CONTENT_BIND_ADDRESS=127.0.0.1 docker compose up --build
+$ docker compose pull
+$ docker compose up -d
 ```
+
+Compose stores downloads and app data in a `data` directory beside the Compose file.
+
+Open `http://localhost:3000` (or `http://<server-ip>:3000`) and sign in with `WEB_PASSWORD`. To change the host port, edit the published port in the Compose file. A successful login creates a 12-hour HttpOnly, SameSite session cookie; the browser UI no longer handles an API bearer token. For patron-only pages, paste the `Cookie` request header from your own signed-in Patreon browser. The Patreon cookie is kept in server memory and sent to Patreon for analysis/downloads; it is not written to the data volume. The interface supports page analysis, downloads, live logs, settings, and aborting an active download.
+
+When using HTTPS through a reverse proxy, set `COOKIE_SECURE` to `"true"` in the Compose file so session cookies are sent only over HTTPS. The content server on port `8080` is separate and does not have login protection; only expose it on a trusted network or put it behind an authenticated reverse proxy.
+
+Password login is enabled by default. For a fully isolated host, you can explicitly disable it and bind both Docker ports to loopback by editing the Compose file:
+
+Set `AUTH_MODE` to `none` and change the host addresses in `ports` from `0.0.0.0` to `127.0.0.1`, then run `docker compose up -d`.
 
 In this mode, neither the API nor content browser has access control. Do not use it when the ports are reachable by other machines. `AUTH_MODE=none` is an explicit opt-out; password mode remains the default.
 
-The content server starts automatically on port `8080` (configurable with `CONTENT_PORT`) and serves files from `./data/downloads`. Open `http://<server-ip>:<CONTENT_PORT>` to browse completed downloads. Unlike the app UI, the content server does not require the workspace password; only publish this port on a trusted network, or protect it with a firewall/authenticated reverse proxy. Use HTTPS for remote access.
-
-To preview the content server without mixing fixtures into real downloads, generate an isolated demo library and point Compose at it:
-
-```
-$ WEB_PASSWORD='replace-with-a-long-password' DATA_DIR=./demo-data docker compose up --build
-# Wait for "Content server listening", then stop the service with Ctrl+C.
-$ python3 scripts/seed-demo-data.py ./demo-data/downloads
-$ WEB_PASSWORD='replace-with-a-long-password' DATA_DIR=./demo-data docker compose up --build
-```
-
-The seeder creates one fictional campaign, eight posts, and local SVG images. It refuses to add demo records if the target database already contains content, and it can be run again safely without duplicates.
+The content server starts automatically on port `8080` and serves files from `./data/downloads`. Open `http://<server-ip>:8080` to browse completed downloads. To change its host port, edit the published port in the Compose file. Unlike the app UI, the content server does not require the workspace password; only publish this port on a trusted network, or protect it with a firewall/authenticated reverse proxy. Use HTTPS for remote access.
 
 The web settings panel supports the `patreon-dl` downloader options as JSON, saves them in the data volume, and can import/export JSON settings. The browser provides file selection for config import/export; output is constrained to the mounted downloads directory. Patreon cookies are entered per analysis and are held in memory only. Browser-based automatic cookie acquisition and YouTube account linking are not available in a server-hosted app.
 
