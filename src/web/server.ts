@@ -271,6 +271,14 @@ async function fetchPatreonHTML(url: string, cookie: string) {
       continue;
     }
     if (!result.ok) {
+      if (result.headers.get("cf-mitigated")?.toLowerCase() === "challenge") {
+        const cfRay = result.headers.get("cf-ray");
+        const rayMessage = cfRay ? ` Cloudflare Ray ID: ${cfRay}.` : "";
+        throw new Error(
+          `Patreon returned HTTP ${result.status} with a Cloudflare challenge. ` +
+            `This is separate from membership access; the server request was blocked before page analysis.${rayMessage}`
+        );
+      }
       throw new Error(`Patreon returned HTTP ${result.status}. Check the URL and session cookie.`);
     }
     if (!contentType.includes("text/html")) {
@@ -433,7 +441,7 @@ app.post("/api/analyze", async (request, response) => {
     }
     diagnosticLogger.log("analysis.request.received", {
       ...requestURLDetails,
-      patreonSessionHeaderSupplied: cookie.length > 0
+      patreonSessionProvided: cookie.length > 0
     });
     stage = "fetch_patreon_page";
     const { html, finalURL } = await fetchPatreonHTML(url.toString(), cookie);
