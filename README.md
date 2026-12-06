@@ -86,6 +86,27 @@ Compose stores downloads and app data in a `data` directory beside the Compose f
 
 Open `http://localhost:3000` (or `http://<server-ip>:3000`) and sign in with `WEB_PASSWORD`. To change the host port, edit the published port in the Compose file. A successful login creates a 12-hour HttpOnly, SameSite session cookie; the browser UI no longer handles an API bearer token. For patron-only pages, paste the `Cookie` request header from your own signed-in Patreon browser. The Patreon cookie is kept in server memory and sent to Patreon for analysis/downloads; it is not written to the data volume. The interface supports page analysis, downloads, live logs, settings, and aborting an active download.
 
+### Extracting a Patreon cookie for the downloader
+
+Use the session cookie from a browser where you are signed in to Patreon. The downloader needs the complete `Cookie` request header, not a browser cookie export file and not only the value of a single named cookie.
+
+1. Sign in to Patreon in Chrome, Edge, Firefox, or another browser.
+2. Open Developer Tools (`F12`) and select the **Network** tab.
+3. Reload a Patreon page that you have access to, or open a Patreon post or creator page.
+4. In the Network list, select a request sent directly to `patreon.com` or a `*.patreon.com` hostname.
+5. Find the request headers and locate `Cookie`. In Chrome or Edge, this may be under **Request Headers**; enable **Raw** or **View source** if the headers are presented compactly. In Firefox, find `Cookie` under **Request Headers**.
+6. Copy the entire header value, after the `Cookie:` label. It is a semicolon-separated string, for example:
+
+   ```text
+   session_id=...; __cf_bm=...; identity=...
+   ```
+
+7. Paste the value into **Patreon cookie header** in the web interface, before analyzing the Patreon URL.
+
+Do not copy `Set-Cookie` response headers or paste text that includes the `Cookie:` label. Do not use `document.cookie` in the browser console: it does not expose the HttpOnly cookies used by Patreon and will produce an incomplete header.
+
+The cookie is sent only while the Patreon page is analyzed and for that analysis's download. Patreon may expire or revoke it, in which case extract a new one and analyze the page again. Treat the header as a password, because it grants access to your Patreon session. Only use it on a trusted instance, and never share or publish it.
+
 When using HTTPS through a reverse proxy, set `COOKIE_SECURE` to `"true"` in the Compose file so session cookies are sent only over HTTPS. The content server on port `8080` is separate and does not have login protection; only expose it on a trusted network or put it behind an authenticated reverse proxy.
 
 Password login is enabled by default. For a fully isolated host, you can explicitly disable it and bind both Docker ports to loopback by editing the Compose file:
