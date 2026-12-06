@@ -84,6 +84,19 @@ $ docker compose up -d
 
 Compose stores downloads and app data in a `data` directory beside the Compose file.
 
+### Optional diagnostic logging
+
+Diagnostic logging is disabled by default. To enable it for a test run, set `DEBUG_LOGGING` to `true` in the shell before starting Compose:
+
+```powershell
+$env:DEBUG_LOGGING = "true"
+docker compose up -d
+```
+
+In Bash, use `DEBUG_LOGGING=true docker compose up -d`. The diagnostic trace is written only to `./data/logs/patreon-dl-debug.log`, not to Docker's console logs. Files rotate at 10 MB, keeping three backups. Disable it by setting `DEBUG_LOGGING` to `false` and running `docker compose up -d` again.
+
+The trace records analysis stages, Patreon response status and content type, Cloudflare challenge metadata, target identification, and downloader log messages. Cookie values, raw request/response headers, response bodies, and URL query strings are excluded or redacted. The log can still contain Patreon URL paths and downloader error details; keep it private and review it before sharing.
+
 Open `http://localhost:3000` (or `http://<server-ip>:3000`) and sign in with `WEB_PASSWORD`. To change the host port, edit the published port in the Compose file. A successful login creates a 12-hour HttpOnly, SameSite session cookie; the browser UI no longer handles an API bearer token. For patron-only pages, paste the `Cookie` request header from your own signed-in Patreon browser. The Patreon cookie is kept in server memory and sent to Patreon for analysis/downloads; it is not written to the data volume. The interface supports page analysis, downloads, live logs, settings, and aborting an active download.
 
 ### Extracting a Patreon cookie for the downloader
@@ -109,11 +122,11 @@ The cookie is sent only while the Patreon page is analyzed and for that analysis
 
 ### Troubleshooting a 403 response
 
-A `403 Forbidden` response is not always a Patreon membership error. It can also come from Cloudflare when it challenges the downloader's server-side request before Patreon serves the page. You can confirm this in the server logs or with a request tool: look for a Cloudflare `Cf-Mitigated: challenge` header or challenge HTML in the response.
+A `403 Forbidden` response is not always a Patreon membership error. It can also come from Cloudflare when it challenges the downloader's server-side request before Patreon serves the page. With `DEBUG_LOGGING=true`, inspect the diagnostic logfile for the status and Cloudflare challenge metadata; otherwise use a request inspector to look for a `Cf-Mitigated: challenge` header or challenge HTML.
+
+When a page loads but its bootstrap data no longer identifies a target, the analyzer can fall back to recognized Patreon URL formats, including slug-and-ID post links. This fallback cannot help when Patreon returns a 403 before serving the page.
 
 If a public post is publicly marked as accessible and it still returns `403`, try first with no cookie to confirm that the URL is reachable. If the post works in an ordinary browser but not through the app, the server's IP address may be blocked or challenged. A valid Patreon cookie only authenticates Patreon; it cannot always bypass a Cloudflare challenge or anti-bot check. Hosting the app with a different egress IP, or retrying from a residential network, may be required.
-
-Failed page analyses are logged to the app's standard output, including the HTTP status and Cloudflare challenge details when Patreon provides them. With Docker Compose, view them using `docker compose logs -f patreon-dl-web`. Cookie values and response bodies are not logged.
 
 This differs from an authorization failure for patron-only content: membership or purchase access is still required for restricted posts. A session can be valid even if the account does not have access to a specific patron-only post.
 

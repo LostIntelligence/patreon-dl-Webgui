@@ -16,6 +16,8 @@ export interface AnalyzerRequestOptions {
   } | null;
   userAgent: string;
   cookie: string;
+  currentURL?: string;
+  diagnosticLog?: (event: string, details?: Record<string, unknown>) => void;
 }
 
 // "Custom domain" paths and rules not fully tested.
@@ -103,6 +105,32 @@ interface JSONWithPageBootstrap {
   };
 }
 
+function parseSlugId(value: string) {
+  if (/^\d+$/.test(value)) {
+    return {
+      slug: null,
+      id: value
+    };
+  }
+  const match = /^(.+)-(\d+)$/.exec(value);
+  if (match?.length === 3) {
+    return {
+      slug: match[1],
+      id: match[2]
+    };
+  }
+  return { slug: null, id: null };
+}
+
+function decodePathSegment(segment: string) {
+  try {
+    const decoded = decodeURIComponent(segment);
+    return decoded.includes("/") || decoded.includes("\\") ? null : decoded;
+  } catch {
+    return null;
+  }
+}
+
 export type PatreonPageAnalysis =
   | {
       status: "complete";
@@ -157,15 +185,26 @@ export default class PatreonPageAnalyzer {
     let tiers: Tier[] | null = null;
     let campaignId: string | null = null;
     let bootstrapNotFound = false;
+    let analysisSource = "unknown";
     const json = await this.#getJSONWithPageBootstrap(html);
     if (json) {
+      analysisSource = "page_bootstrap";
       const _an = (an = this.#analyzePage(json));
       tiers = this.#getTiers(json);
       campaignId = _an?.campaignId ?? null;
+      requestOptions.diagnosticLog?.("page_bootstrap_parsed", {
+        page: json.page || null,
+        queryKeys: Object.keys(json.query || {}),
+        targetType: _an?.target?.type || null
+      });
     } else {
       const isNextJSStreamingResponse = html.includes("self.__next_f.push");
       if (isNextJSStreamingResponse) {
-        an = this.#analyzeNextJSStreamingResponse(html);
+        analysisSource = "nextjs_streaming";
+        an = this.#analyzeNextJSStreamingResponse(
+          html,
+          requestOptions.diagnosticLog
+        );
         try {
           const ct = await this.#getCampaignIdAndTiersFromStreamingResponse(
             html,
@@ -174,8 +213,15 @@ export default class PatreonPageAnalyzer {
           );
           campaignId = ct?.campaignId ?? null;
           tiers = ct?.tiers ?? null;
+          requestOptions.diagnosticLog?.("streaming_campaign_lookup_completed", {
+            campaignFound: !!ct,
+            tiersFound: !!ct?.tiers
+          });
         } catch (error) {
           if (!signal.aborted) {
+            requestOptions.diagnosticLog?.("streaming_campaign_lookup_failed", {
+              error
+            });
             throw error;
           }
         }
@@ -185,11 +231,27 @@ export default class PatreonPageAnalyzer {
       }
     }
     if (signal.aborted) {
-      console.debug("PatreonPageAnalyzer: aborted");
+      requestOptions.diagnosticLog?.("analysis_aborted");
       const abortError = new Error("Aborted");
       abortError.name = "AbortError";
       throw abortError;
     }
+    if (!an?.target && requestOptions.currentURL) {
+      const urlAnalysis = this.#analyzeCurrentURL(requestOptions.currentURL);
+      if (urlAnalysis) {
+        analysisSource = "url_fallback";
+        requestOptions.diagnosticLog?.("url_fallback_used", {
+          targetType: urlAnalysis.target.type
+        });
+        an = urlAnalysis;
+        bootstrapNotFound = false;
+      }
+    }
+    requestOptions.diagnosticLog?.("target_identification_completed", {
+      source: analysisSource,
+      bootstrapNotFound,
+      targetType: an?.target?.type || null
+    });
     if (bootstrapNotFound) {
       return {
         status: "bootstrapNotFound"
@@ -202,6 +264,79 @@ export default class PatreonPageAnalyzer {
       tiers,
       campaignId
     };
+  }
+
+  static #analyzeCurrentURL(currentURL: string): PageAnalysis | null {
+    let url: URL;
+    try {
+      url = new URL(currentURL);
+    } catch {
+      return null;
+    }
+
+    const hostname = url.hostname.toLowerCase();
+    const customHosts = (process.env.ALLOWED_PATREON_HOSTS || "")
+      .split(",")
+      .map((host) => host.trim().toLowerCase())
+      .filter(Boolean);
+    if (
+      hostname !== "patreon.com" &&
+      !hostname.endsWith(".patreon.com") &&
+      !customHosts.includes(hostname)
+    ) {
+      return null;
+    }
+
+    const postMatch =
+      /^\/(?:([^/]+)\/)?posts\/([^/]+)\/?$/.exec(url.pathname);
+    if (postMatch?.[2]) {
+      const postSlugId = decodePathSegment(postMatch[2]);
+      if (!postSlugId) {
+        return null;
+      }
+      const { slug, id } = parseSlugId(postSlugId);
+      if (!id) {
+        return null;
+      }
+      const target: URLAnalysis = {
+        type: "post",
+        postId: id,
+        slug: slug ?? undefined
+      };
+      return {
+        normalizedURL: url.toString(),
+        target: {
+          ...target,
+          description: this.#getTargetDesc(target)
+        }
+      };
+    }
+
+    const prefixedCreatorMatch =
+      /^\/(?:cw|c)\/([^/]+)(?:\/posts)?\/?$/.exec(url.pathname);
+    const creatorMatch =
+      prefixedCreatorMatch || /^\/([^/]+)(?:\/posts)?\/?$/.exec(url.pathname);
+    const vanity = creatorMatch?.[1] && decodePathSegment(creatorMatch[1]);
+    if (
+      vanity &&
+      !["c", "cw", "posts", "user", "collection", "shop"].includes(
+        vanity.toLowerCase()
+      )
+    ) {
+      const target: URLAnalysis = {
+        type: "postsByUser",
+        vanity
+      };
+      return {
+        normalizedURL: `${PATREON_URL}/${encodeURIComponent(vanity)}/posts`,
+        target: {
+          ...target,
+          description: this.#getTargetDesc(target)
+        }
+      };
+    }
+
+    return null;
   }
 
   static async #getJSONWithPageBootstrap(
@@ -239,11 +374,6 @@ export default class PatreonPageAnalyzer {
      * or otherwise a Google captcha challenge triggered by bot detection.
      */
     const page = json.page;
-    console.debug('PatreonPageAnalyzer: "page" value in bootstrap:', page);
-    console.debug(
-      'PatreonPageAnalyzer: "query" value in bootstrap:',
-      json.query
-    );
     if (!page || typeof page !== "string") {
       return null;
     }
@@ -258,28 +388,6 @@ export default class PatreonPageAnalyzer {
 
     const campaignId =
       _.get(json, "props.pageProps.bootstrapEnvelope.pageBootstrap.campaign.data.id", null);
-    console.debug(
-      'PatreonPageAnalyzer: "campaign_id" value in bootstrap:',
-      campaignId
-    );
-
-    const __parseSlugId = (s: string) => {
-      // Check if ID only - no slug
-      if (!isNaN(Number(s))) {
-        return {
-          slug: null,
-          id: s
-        };
-      }
-      const match = /(.+)-(\d+)$/.exec(s);
-      if (match?.length === 3) {
-        return {
-          slug: match[1],
-          id: match[2]
-        };
-      }
-      return { slug: null, id: null };
-    };
 
     if (
       PAGE_PATHNAME_FORMATS.postsByUser.includes(page) &&
@@ -319,7 +427,7 @@ export default class PatreonPageAnalyzer {
       PAGE_PATHNAME_FORMATS.post.includes(page) &&
       typeof postId === "string"
     ) {
-      const { slug, id } = __parseSlugId(postId);
+      const { slug, id } = parseSlugId(postId);
       if (id) {
         const an: URLAnalysis = {
           type: "post",
@@ -359,7 +467,7 @@ export default class PatreonPageAnalyzer {
       typeof vanity === "string" &&
       typeof productId === "string"
     ) {
-      const { slug, id } = __parseSlugId(productId);
+      const { slug, id } = parseSlugId(productId);
       if (slug && id) {
         const an: URLAnalysis = {
           type: "product",
@@ -397,23 +505,21 @@ export default class PatreonPageAnalyzer {
     return null;
   }
 
-  static #analyzeNextJSStreamingResponse(html: string): PageAnalysis | null {
+  static #analyzeNextJSStreamingResponse(
+    html: string,
+    diagnosticLog?: AnalyzerRequestOptions["diagnosticLog"]
+  ): PageAnalysis | null {
     const vanityRegex =
       /\\(?:\\?)"vanity\\(?:\\?)":\\(?:\\?)"(.+?)\\(?:\\?)"/gm;
     const vanityMatch = vanityRegex.exec(html);
     const vanity = vanityMatch && vanityMatch[1];
-    console.debug(
-      'PatreonPageAnalyzer: "vanity" value in Next.js streaming response:',
-      vanity
-    );
 
     const pathnameRegex = /\\"pathname\\":\\"(.+?)\\"/gm;
     const pathnameMatch = pathnameRegex.exec(html);
     const pathname = pathnameMatch && pathnameMatch[1];
-    console.debug(
-      'PatreonPageAnalyzer: "pathname" value in Next.js streaming response:',
-      pathname
-    );
+    diagnosticLog?.("streaming_path_detected", {
+      pathname: pathname || null
+    });
     if (!pathname) {
       return null;
     }
@@ -486,15 +592,8 @@ export default class PatreonPageAnalyzer {
     const campaignIdMatch = campaignIdRegex.exec(html);
     const campaignId = campaignIdMatch && campaignIdMatch[1];
     if (!campaignId) {
-      console.warn(
-        'PatreonPageAnalyzer: "campaign_id" not found in Next.js streaming response'
-      );
       return null;
     }
-    console.debug(
-      'PatreonPageAnalyzer: "campaign_id" value in Next.js streaming response:',
-      campaignId
-    );
     const campaign = await PatreonDownloader.getCampaign(
       { campaignId },
       signal,

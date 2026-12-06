@@ -9,6 +9,7 @@ services:
       AUTH_MODE: password
       WEB_PASSWORD: "replace-with-your-own-password-of-at-least-12-characters"
       COOKIE_SECURE: "false"
+      DEBUG_LOGGING: "false"
       DATA_PATH: /data
       PORT: "3000"
       CONTENT_PORT: "8080"

@@ -9,6 +9,7 @@ import PatreonDownloader, {
   WebServer,
   type DownloaderOptions
 } from "patreon-dl";
+import DiagnosticFileLogger from "../main/DiagnosticFileLogger";
 import DownloaderConsoleLogger from "../main/DownloaderConsoleLogger";
 import PatreonPageAnalyzer from "../main/PatreonPageAnalyzer";
 import { PATREON_URL } from "../common/PatreonConstants";
@@ -17,6 +18,10 @@ const port = Number(process.env.PORT || 3000);
 const contentPort = Number(process.env.CONTENT_PORT || 8080);
 const dataPath = process.env.DATA_PATH || "/data";
 const configPath = path.join(dataPath, "downloader-options.json");
+const diagnosticLogger = new DiagnosticFileLogger(
+  path.join(dataPath, "logs", "patreon-dl-debug.log"),
+  process.env.DEBUG_LOGGING === "true"
+);
 const authMode = process.env.AUTH_MODE || "password";
 const webPassword = process.env.WEB_PASSWORD;
 const secureCookies = process.env.COOKIE_SECURE === "true";
@@ -211,6 +216,14 @@ function isPatreonHost(hostname: string) {
   );
 }
 
+function getSafeURLDetails(url: string) {
+  const parsedURL = new URL(url);
+  return {
+    host: parsedURL.hostname,
+    path: parsedURL.pathname
+  };
+}
+
 async function fetchPatreonHTML(url: string, cookie: string) {
   let currentURL = url;
   for (let redirects = 0; redirects <= 5; redirects += 1) {
@@ -221,6 +234,11 @@ async function fetchPatreonHTML(url: string, cookie: string) {
     ) {
       throw new Error("Only Patreon URLs are allowed.");
     }
+    const requestStartedAt = Date.now();
+    diagnosticLogger.log("patreon.request.started", {
+      ...getSafeURLDetails(currentURL),
+      redirectCount: redirects
+    });
     const result = await fetch(currentURL, {
       headers: {
         accept: "text/html,application/xhtml+xml",
@@ -229,22 +247,41 @@ async function fetchPatreonHTML(url: string, cookie: string) {
       },
       redirect: "manual"
     });
+    const contentType = result.headers.get("content-type") || "";
+    diagnosticLogger.log("patreon.response.received", {
+      ...getSafeURLDetails(currentURL),
+      status: result.status,
+      contentType,
+      cfMitigated: result.headers.get("cf-mitigated"),
+      cfRay: result.headers.get("cf-ray"),
+      durationMs: Date.now() - requestStartedAt
+    });
     if (result.status >= 300 && result.status < 400) {
       const location = result.headers.get("location");
       if (!location) {
         throw new Error(`Patreon returned redirect status ${result.status} without a location.`);
       }
-      currentURL = new URL(location, currentURL).toString();
+      const redirectedURL = new URL(location, currentURL).toString();
+      diagnosticLogger.log("patreon.redirect.following", {
+        from: getSafeURLDetails(currentURL),
+        to: getSafeURLDetails(redirectedURL),
+        status: result.status
+      });
+      currentURL = redirectedURL;
       continue;
     }
     if (!result.ok) {
       throw new Error(`Patreon returned HTTP ${result.status}. Check the URL and session cookie.`);
     }
-    const contentType = result.headers.get("content-type") || "";
     if (!contentType.includes("text/html")) {
       throw new Error("The requested Patreon page did not return HTML.");
     }
-    return { html: await result.text(), finalURL: currentURL };
+    const html = await result.text();
+    diagnosticLogger.log("patreon.response.body_read", {
+      ...getSafeURLDetails(currentURL),
+      byteLength: Buffer.byteLength(html)
+    });
+    return { html, finalURL: currentURL };
   }
   throw new Error("Patreon redirected too many times.");
 }
@@ -371,30 +408,60 @@ app.put("/api/config", async (request, response) => {
 });
 
 app.post("/api/analyze", async (request, response) => {
+  let stage = "parse_url";
+  let safeRequestURL: ReturnType<typeof getSafeURLDetails> | null = null;
   try {
     const url = new URL(String(request.body?.url || PATREON_URL));
+    const requestURLDetails = getSafeURLDetails(url.toString());
+    safeRequestURL = requestURLDetails;
     if (!isPatreonHost(url.hostname)) {
+      diagnosticLogger.log("analysis.rejected", {
+        reason: "unsupported_host",
+        host: url.hostname
+      });
       response.status(400).json({ error: "Only Patreon URLs are allowed." });
       return;
     }
     const cookie = String(request.body?.cookie || "").trim();
     if (cookie.length > 16_384 || /[\r\n]/.test(cookie)) {
+      diagnosticLogger.log("analysis.rejected", {
+        reason: "invalid_cookie_header",
+        invalidHeaderLength: cookie.length
+      });
       response.status(400).json({ error: "Cookie header is invalid or too large." });
       return;
     }
+    diagnosticLogger.log("analysis.request.received", {
+      ...requestURLDetails,
+      patreonSessionHeaderSupplied: cookie.length > 0
+    });
+    stage = "fetch_patreon_page";
     const { html, finalURL } = await fetchPatreonHTML(url.toString(), cookie);
+    stage = "analyze_patreon_page";
     const analysis = await PatreonPageAnalyzer.analyze(html, new AbortController().signal, {
       proxy: null,
       userAgent: defaultUserAgent,
-      cookie
+      cookie,
+      currentURL: finalURL,
+      diagnosticLog: (event, details) =>
+        diagnosticLogger.log(`analyzer.${event}`, details)
     });
     if (analysis.status !== "complete") {
+      diagnosticLogger.log("analysis.target_not_identified", {
+        ...getSafeURLDetails(finalURL),
+        status: analysis.status
+      });
       response.status(422).json({ error: "Patreon did not return analyzable page data. Check the URL and cookie, then retry." });
       return;
     }
+    stage = "prepare_download_target";
     const targetURL = analysis.normalizedURL || finalURL;
     const description = analysis.target?.description || "Patreon page";
     const bootstrapData = getBootstrapData(analysis, targetURL);
+    diagnosticLogger.log("analysis.completed", {
+      ...getSafeURLDetails(targetURL),
+      targetType: analysis.target?.type || null
+    });
     currentAnalysis = { targetURL, cookie, userAgent: defaultUserAgent, description, bootstrapData };
     response.json({
       targetURL,
@@ -403,6 +470,11 @@ app.post("/api/analyze", async (request, response) => {
       cookieFound: cookie.length > 0
     });
   } catch (error) {
+    diagnosticLogger.log("analysis.failed", {
+      stage,
+      request: safeRequestURL,
+      error
+    });
     response.status(422).json({ error: error instanceof Error ? error.message : String(error) });
   }
 });
@@ -419,17 +491,29 @@ app.get("/api/events", (request, response) => {
 
 app.post("/api/download", async (_request, response) => {
   if (activeAbortController) {
+    diagnosticLogger.log("download.rejected", { reason: "already_running" });
     response.status(409).json({ error: "A download is already running." });
     return;
   }
   if (!currentAnalysis) {
+    diagnosticLogger.log("download.rejected", { reason: "no_analyzed_target" });
     response.status(400).json({ error: "Analyze a Patreon page before starting a download." });
     return;
   }
+  const downloadStartedAt = Date.now();
+  diagnosticLogger.log("download.started", {
+    ...getSafeURLDetails(currentAnalysis.targetURL)
+  });
   const abortController = new AbortController();
   activeAbortController = abortController;
   const logger = new DownloaderConsoleLogger();
-  logger.on("message", (message) => publish("log", message));
+  logger.on("message", (message) => {
+    diagnosticLogger.log("download.log_message", {
+      level: message.level,
+      text: message.text
+    });
+    publish("log", message);
+  });
   publish("status", { downloading: true });
   response.status(202).json({ accepted: true });
 
@@ -458,8 +542,12 @@ app.post("/api/download", async (_request, response) => {
       downloaderOptions
     );
     await downloader.start({ signal: abortController.signal });
+    diagnosticLogger.log("download.succeeded", {
+      aborted: abortController.signal.aborted
+    });
     publish("complete", { aborted: abortController.signal.aborted, error: null });
   } catch (error) {
+    diagnosticLogger.log("download.failed", { error });
     publish("complete", {
       aborted: abortController.signal.aborted,
       error: error instanceof Error ? error.message : String(error)
@@ -468,15 +556,29 @@ app.post("/api/download", async (_request, response) => {
     logger.removeAllListeners();
     activeAbortController = null;
     publish("status", { downloading: false });
+    diagnosticLogger.log("download.finished", {
+      aborted: abortController.signal.aborted,
+      durationMs: Date.now() - downloadStartedAt
+    });
   }
 });
 
 app.post("/api/abort", (_request, response) => {
+  diagnosticLogger.log("download.abort_requested", {
+    active: !!activeAbortController
+  });
   activeAbortController?.abort();
   response.json({ accepted: true });
 });
 
 async function start() {
+  diagnosticLogger.initialize();
+  diagnosticLogger.log("application.started", {
+    port,
+    contentPort,
+    authMode,
+    debugLoggingEnabled: process.env.DEBUG_LOGGING === "true"
+  });
   const downloadsPath = path.join(dataPath, "downloads");
   const databaseDirectory = path.join(downloadsPath, ".patreon-dl");
   const databasePath = path.join(databaseDirectory, "db.sqlite");
